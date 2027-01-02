@@ -1298,7 +1298,7 @@ function button(q, r, kind, gate) {
     if (bal != null && need > bal) return [`Not enough ${pay.sym}`, false];
     const hq = hopNow();
     if (!hq) return ['Reading the terms…', false];
-    if (hq.err) return hq.again ? ['Try again', true] : ['Try another amount or coin', false];
+    if (hq.err) return hq.again ? ['Try again', true] : hq.fits ? [`Use ${hopFits(hq)}`, true, 'priv'] : ['Try another amount or coin', false];
     return [S.to ? `Swap privately → ${who(S.to)}` : 'Swap privately to your wallet', true, 'priv'];
   }
   if (S.toBad && !S.outP) return ['Check the address', false];
@@ -1953,17 +1953,22 @@ function hopPrice(now_ = false) {
     // (a read that hangs is let go and asked again, as one that fails is)
     const late = new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('The terms did not arrive in time. Try again in a minute.'), { again: true })), 20_000));
     Promise.race([hopLoad().catch(passing).then((h) => h.quote(from, units, out, { recent: true })), late])
-      .then((q) => ({ k, t: Date.now(), ...q }), (e) => ({ k, err: wordsOf(e), again: !!e?.again })).then((q) => {
+      .then((q) => ({ k, t: Date.now(), ...q }), (e) => ({ k, err: wordsOf(e), again: !!e?.again, why: e })).then((q) => {
         if (HOP.asked !== k) return;
         if (!q.again) HOP.tries = 0;
         else if (++HOP.tries < HOP_TRIES) HOP.timer = setTimeout(() => { if (HOP.asked === k && hopActive()) { HOP.at = 0; hopPrice(true); } }, 1500 * HOP.tries);
         // (a figure read minutes ago is better than a word about a node: the press reads it all again before anything is sent)
         if (q.again && HOP.q?.t && Date.now() - HOP.q.t < 300_000) return;
+        if (q.err && HOP.q?.err === q.err) q.fits = HOP.q.fits;   // (refused again a minute on, in the same words: what was offered stays while it is looked at again)
         HOP.q = q; paintQuote();
+        // refused for its size: an amount that does go through is looked for, and offered
+        if (q.why?.worth || q.why?.pools) hopLoad().then((h) => h.fits(from, units, out, q.why)).then((u) => { if (HOP.q === q && q.fits !== u) { q.fits = u; paintQuote(); } }, () => {});
       });
   };
   if (now_) due(); else HOP.timer = setTimeout(due, 250);
 }
+// The amount offered in place of one refused for its size, as the button names it.
+const hopFits = (q) => (q?.err && q.fits ? `${plain(q.fits, 8)} ${tokenOf(S.pay).sym}` : '');
 // What a private swap should come to until its own price is in, shown dimmed: the last private figure for the pair, carried over by what is left of each amount after the fees; or, as the switch is
 // turned on, the public figure that was on the card (`hopSetOn`).
 const hopPair = () => `${S.pay}:${S.get}`;
@@ -2000,7 +2005,7 @@ function paintHop() {
     fitSize(out);
   }
   const line = !on ? 'Through Starfish: deposit first, send on later.'
-    : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err)
+    : !hopUnits() ? 'Enter an amount.' : !q ? 'Reading the terms…' : q.err ? esc(q.err) + (!q.fits ? '' : q.why.pools ? ` Up to <b>${esc(hopFits(q))}</b> goes through.` : ` From <b>${esc(hopFits(q))}</b> up, the fees are under a tenth.`)
       // (the send pays the fee of that day, so the figure is not a promise: by itself it goes down to 2% under it, by a press it is asked again)
       : `About <b>${fig(q.about)} ${esc(get)}</b> at current fees. ${HOP.auto ? `At least <b>${fig(q.floor * 98n / 100n)} ${esc(get)}</b>, or it waits for you to confirm.`
         : `At least <b>${fig(q.floor)}</b> as things stand: both can change while you wait, and you confirm the final minimum before it’s sent.`} ${!recipient() ? ' Add another address above, or what arrives is tied to this wallet.' : ''}`;
@@ -2072,6 +2077,7 @@ function hopTick(sign = false) {
 async function hopGo() {
   const units = hopUnits(), q = HOP.q;
   if (S.toBusy || S.toBad) return;
+  if (q?.err && !q.again && q.fits && q.k === hopKey()) { S.amt = plain(q.fits, 8); changed(); paint(); hopPrice(true); return; }   // (the press does what its button says)
   if (!units || !q || q.err || q.k !== hopKey()) { HOP.asked = ''; HOP.tries = 0; paint(); return; }
   const pay = S.pay, to = recipient() || W.account, out = hopOut();
   S.busy = true; paintQuote();

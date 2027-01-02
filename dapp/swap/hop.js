@@ -2,7 +2,7 @@
 // the address typed, as the same coin (a private withdrawal) or swapped on its way out (the relay runs the route, the wallet fixes the least it
 // may pay). Each hop has a row kept on this device, so it is followed across a reload. Its money is never held here: a deposit is in the
 // Starfish wallet, which /starfish/ opens too, and a swap on its way out is in an escrow that only its own intent can pay out of.
-import { walletRpcFetch, apiFetch } from '/private-route.js?cb=0dbd891d';
+import { walletRpcFetch, apiFetch, namesBox } from '/private-route.js?cb=0dbd891d';
 import { keep, recall } from '/starfish/wallet/remember.js?cb=e111c505';
 
 const URLS = ['https://tacit-node-gw.onrender.com/eth', 'https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'];
@@ -64,7 +64,7 @@ export function makeHops(env) {
         owner: () => lc(env.account()),
         keccak: d.keccak_256,
         read,
-        readEach: async (to, data) => (await Promise.allSettled(each.map((r) => r('eth_call', [{ to, data }, 'latest'])))).map((r) => (r.status === 'fulfilled' ? r.value : null)),
+        readEach: jr.readEach(each, { alone: namesBox }),   // (a price is twenty reads: one request to a node, not twenty)
         readAt: (to, data, block = 'latest') => rpc('eth_call', [{ to, data }, block]),
         getBlock: (block = 'latest') => rpc('eth_getBlockByNumber', [block, false]),
         logSpans: true,
@@ -155,13 +155,17 @@ export function makeHops(env) {
     const [fees, terms] = await Promise.all([ask('fee', feeRead(h)).catch(() => null), ask(`terms:${from}`, termsRead(h, from)).catch((e) => { throw passing(e); })]);
     const entry = (fees?.assets || []).find((a) => Number(a.asset) === from);
     if (!entry) { held.delete('fee'); throw passing(new Error('The Starfish fees could not be read just now. Try again in a minute.')); }
-    // the leader takes a fee twice: out of the deposit, and out of the private balance when it is sent on
-    const lands = units - BigInt(entry.depositFee || 0), sendFee = BigInt(entry.fee || 0);
     if (!desk && terms.helper !== lc(h.v2.V2_CONTRACTS.liveRoute)) throw new Error('The relay names another swap contract than this page does. Reload the page.');
+    // the leader takes a fee twice: out of the deposit, and out of the private balance when it is sent on
+    const run = terms.bounty / UNIT, sendFee = BigInt(entry.fee || 0), flat = BigInt(entry.depositFee || 0) + sendFee, lands = units - flat + sendFee;
+    const spendOf = (u) => (u - flat) * UNIT - terms.bounty;
     // (the wallet pays a swap's fee only up to a share of what it sends: found here, not after the deposit)
-    if (h.wm.feeCap && terms.bounty / UNIT > h.wm.feeCap(from, lands - sendFee)) throw new Error(`That is too little: running the swap costs ${fig(terms.bounty / UNIT)} ${SYM[from]} right now, more than the wallet pays on this amount.`);
-    const spend = (lands - sendFee) * UNIT - terms.bounty;
-    if (spend <= 0n) throw new Error(`That is too little: the fees come to ${fig(units - lands + sendFee + terms.bounty / UNIT)} ${SYM[from]} right now.`);
+    const capped = (u) => !!h.wm.feeCap && run > h.wm.feeCap(from, u - flat);
+    // (`worth(u)`: `u` would be taken, and not a tenth of it or more would go in fees: the point from which the card stops warning of them)
+    const tooLittle = (why) => Object.assign(new Error(why), { worth: (u) => !capped(u) && (flat + run) * 10n < u });
+    if (capped(units)) throw tooLittle(`That is too little: running the swap costs ${fig(run)} ${SYM[from]} right now, more than the wallet pays on this amount.`);
+    const spend = spendOf(units);
+    if (spend <= 0n) throw tooLittle(`That is too little: the fees come to ${fig(flat + run)} ${SYM[from]} right now.`);
     const price = () => (desk ? desk.price(from, spend) : h.wm.anyOutCheck(from, out.token, spend));
     let got = await price();
     // (the pools' quotes come back empty when the nodes do not answer, too: read once more, and a coin is called one without a price only while a node is answering)
@@ -169,11 +173,38 @@ export function makeHops(env) {
       got = await price();
       if (got.floor <= 0n && h.rpc && !(await h.rpc('eth_blockNumber', []).then(() => true, () => false))) throw passing(new Error('The price could not be read just now. Try again in a minute.'));
     }
-    if (got.floor <= 0n) throw new Error(`There is no price for ${out.symbol} to hold a swap to, so it cannot be received this way.`);
-    if (got.thin) throw new Error(`The ${out.symbol} pools are too thin for this much. Try less.`);
+    if (got.floor <= 0n) throw new Error(desk ? `There is no price for ${out.symbol} to hold a swap to, so it cannot be received this way.` : `Uniswap has no price for ${out.symbol} to hold a private swap to. Swap to it publicly, or receive another coin.`);
+    if (got.thin) throw Object.assign(new Error(desk ? `The ${out.symbol} pools are too thin for this much. Try less.` : `Uniswap’s ${out.symbol} pools are too thin to hold a private swap of this much to a fair price.`), { pools: { spend, quoted: BigInt(got.quoted ?? 0), tenth: BigInt(got.tenth ?? 0) } });
     // (the send later pays the leader's fee and keeps a little room, so the figure shown is held 0.6% under the floor of the whole deposit)
     // `about`: what it should bring at the price of now, with the same room kept; `floor`: the least the swap is held to
-    return { lands, sendFee, depositFee: units - lands, bounty: terms.bounty / UNIT, floor: got.floor * 994n / 1000n, about: BigInt(got.quoted ?? got.floor) * 994n / 1000n, quoted: got.quoted };
+    return { lands, sendFee, depositFee: units - lands, bounty: run, floor: got.floor * 994n / 1000n, about: BigInt(got.quoted ?? got.floor) * 994n / 1000n, quoted: got.quoted };
+  }
+
+  // For an amount `quote` refused for its size (`e`: what it threw), a round one near it that does go through: the least that is worth its fees, or the most the pools carry. It is priced before it is named,
+  // so a press of it is not refused again. Null when there is none to name.
+  const two = (u, up = false) => { const p = 10n ** BigInt(Math.max(0, String(u).length - 2)); return ((up ? u + p - 1n : u) / p) * p; };   // (two figures of it)
+  const tryIt = (from, u, out) => quote(from, u, out, { recent: true }).then(() => ({ u, ok: true }), (x) => ({ u, pools: x?.pools }));
+  async function fits(from, units, out, e) {
+    if (e.worth) {
+      let low = units, high = units * 2n;
+      while (!e.worth(high)) { low = high; high *= 2n; if (high > 10n ** 18n) return null; }
+      while (high - low > high / 1000n + 1n) { const mid = (low + high) / 2n; if (e.worth(mid)) high = mid; else low = mid; }
+      const r = await tryIt(from, two(high + high / 10n, true), out);   // (a tenth over: what the run costs moves with gas)
+      return r.ok ? r.u : null;
+    }
+    // `low`: the most seen to go through; `high`: the least seen to be too much, and how far its price fell. A pool of two coins that pays `rate` of what it pays for a tenth holds
+    // spend * (rate - 0.1) / (1 - rate) of the coin paid in, and carries a fiftieth of that within the limit; where pools fall otherwise, the sizes asked beside it close in on it.
+    let low = 0n, high = { u: units, pools: e.pools };
+    const guess = () => { const { spend, quoted, tenth } = high.pools, rate = tenth > 0n ? quoted * 100_000n / tenth : 0n;   // (in millionths)
+      return rate > 100_000n && rate < 1_000_000n ? spend * (rate - 100_000n) / (1_000_000n - rate) / 50n / UNIT + high.u - spend / UNIT : 0n; };
+    for (let i = 0; i < 3 && high.pools && low * 3n < high.u * 2n; i++) {
+      const sizes = low ? [guess(), BigInt(Math.floor(Math.sqrt(Number(low) * Number(high.u))))] : [guess(), high.u / 2n, high.u / 5n, high.u / 15n], was = high.u + low;
+      const seen = await Promise.all([...new Set(sizes.map((u) => two(u)))].filter((u) => u > low && u < high.u).map((u) => tryIt(from, u, out)));
+      for (const r of seen) if (r.ok && r.u > low) low = r.u;
+      for (const r of seen) if (r.pools && r.u > low && r.u < high.u) high = r;
+      if (high.u + low === was) break;   // (nothing learned: the nodes are not answering, or no size between is taken)
+    }
+    return low || null;
   }
 
   /// Puts `units` (1e-8) of coin `pay` into Starfish for a hop to `to`. Returns once the transaction is out.
@@ -261,7 +292,7 @@ export function makeHops(env) {
                 return !held;
               }
               return env.askYes([`Send ${fig(value)} ${SYM[r.from]} on, received as ${r.out.symbol}`, `Token contract: ${r.out.token}`, `Paid to ${r.to}.`, `At least ${amount(info.swap.floor, r.out.decimals)} ${r.out.symbol}; ${desk ? desk.said : r.from === 2 || r.out.token.toLowerCase() === '0xa1313eb9f3a445606d9583bcac3ebeb56a858279' ? 'the TAC pool and Uniswap quote' : 'Uniswap quotes'} ${amount(info.swap.quoted, r.out.decimals)} now.`, '',
-                'The relay runs the swap once the block has landed. If it has not run in 2 hours, your coin goes to that address instead.', 'This swap is public on Ethereum.', ...(code.codeNote ? ['', code.codeNote] : []), '', 'Continue?'].join('\n'), { ok: 'Send' });
+                `The relay runs the swap once the block has landed, for ${fig(terms.bounty / UNIT)} ${SYM[r.from]} out of this amount. If it has not run in 2 hours, your coin goes to that address instead.`, 'This swap is public on Ethereum.', ...(code.codeNote ? ['', code.codeNote] : []), '', 'Continue?'].join('\n'), { ok: 'Send' });
             },
             // (called just before the spend is posted: from here the row follows the relay, and is never sent a second time by itself)
             handOver: async ({ intent, escrow: own }) => { put = true; await s.h.swap.swapHand(intent); handed = true; patch(id, { stage: 'sending', escrow: own || escrow, sentAt: Date.now() }); },
@@ -391,7 +422,7 @@ export function makeHops(env) {
     }).join('');
   }
 
-  return { quote, warm, start, send, tick, remove, html, rows: mine, busy: () => busy, goes: () => auto.size > 0 };
+  return { quote, fits, warm, start, send, tick, remove, html, rows: mine, busy: () => busy, goes: () => auto.size > 0 };
 }
 
 /// A raw token figure in its own decimals, written as the swap card writes one: its thousands apart, and cut, never rounded up, as it also says the least a swap may bring.
