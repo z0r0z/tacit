@@ -453,6 +453,31 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
   }
   const _walletEp = { url: 'wallet', wallet: true, span: 5000 };
   const _namesNoOne = (params) => (params.topics || []).slice(1).every((t) => t == null);
+  // The first of `eps` to give a chunk of logs, or null when none does. They are asked in order: the next when one has failed, and also when the last one asked has said nothing for `hedge` ms, since a
+  // public node now and then takes a request and never answers it (one held a whole Portfolio for its 25 s, 2027-01-02). Two nodes are then asked for the same public logs; a read that names the
+  // key's own accounts is given no hedge, and is with one node at a time. The connected wallet is asked last, once no node is still being waited for.
+  const LOG_HEDGE_MS = 5000;
+  function _firstLogs(eps, hedge, ask) {
+    return new Promise((resolve, reject) => {
+      const asked = new Map();
+      let next = 0, over = false, timer = 0;
+      const done = (got) => {
+        over = true; clearTimeout(timer);
+        if (got) for (const [ep, at] of asked) if (Date.now() - at >= hedge) _logHealth.fail(ep.url, 'slow');
+        resolve(got);
+      };
+      const launch = () => {
+        clearTimeout(timer);
+        const ep = eps[next];
+        if (over || (asked.size && (!ep || ep.wallet))) return;
+        if (!ep) return done(null);
+        next++; asked.set(ep, Date.now());
+        if (hedge) timer = setTimeout(launch, hedge);
+        ask(ep, () => over).then((got) => { asked.delete(ep); if (over) return; if (got) done(got); else launch(); }, (e) => { over = true; clearTimeout(timer); reject(e); });
+      };
+      launch();
+    });
+  }
   async function _logsIn(params, from, to, prog = null, started = Date.now()) {
     const out = [];
     let walletTimedOut = false;
@@ -467,18 +492,19 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
         const range = (ep) => ({ fromBlock: '0x' + start.toString(16), toBlock: '0x' + Math.min(to, start + ep.span - 1).toString(16) });
         const refused = (ep) => refuses(ep.url, 'eth_getLogs', [range(ep)], to);
         const eps = [...ordered.filter((ep) => !refused(ep) && !_logHealth.quotaRest(ep.url)), ...(!walletTimedOut && _namesNoOne(params) ? [_walletEp] : [])];
-        for (const ep of eps) {
+        got = await _firstLogs(eps, _namesNoOne(params) ? LOG_HEDGE_MS : 0, async (ep, over) => {
           let span = Math.min(to - start + 1, ep.span);
-          for (let tries = 0; tries < 16 && !got; tries++) {
+          for (let tries = 0; tries < 16 && !over(); tries++) {
             const end = start + span - 1;
             const filter = { ...params, fromBlock: '0x' + start.toString(16), toBlock: '0x' + end.toString(16) };
             // The wallet checks both block bounds. Check the actual chunk, including any narrower retry.
             if (ep.wallet && !logWallet([filter], started)) break;
             try {
               const logs = await _post(ep, 'eth_getLogs', [filter], 25000, started);
-              got = { logs: Array.isArray(logs) ? logs : [], end };
-              _logHealth.ok(ep.url);
+              if (!over()) _logHealth.ok(ep.url);
+              return { logs: Array.isArray(logs) ? logs : [], end };
             } catch (e) {
+              if (over()) break;
               // The injected request cannot be aborted. Retry public nodes only after a timeout.
               if (ep.wallet && e.walletSkipped) break; // No request was sent. Keep the public node's error.
               if (ep.wallet && e.walletTimeout) {
@@ -494,8 +520,8 @@ export function makeConfidentialPoolUx({ secp, keccak256, sha256, fetchImpl, own
               span = n.span;
             }
           }
-          if (got) break;
-        }
+          return null;
+        });
       }
       if (!got) throw lastErr || new Error('eth_getLogs: no endpoint answered');
       out.push(...got.logs);

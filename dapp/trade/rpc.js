@@ -32,13 +32,18 @@ const toldMs = (e) => { const s = Number(e?.data?.retryAfter) || Number(/retry i
 // An eth_call that ran through the gas it was given: an answer about that call, and no sign of a node in trouble. (A node that refuses the gas itself says 'gas required exceeds', and does rest.)
 const SPENT = /^(?:execution )?out of gas$/i;
 const SHARED = new WeakMap(), PAGE = {};
+// What is kept for the next page is written once this page has stayed for a moment after it. Leaving a page cancels the reads it has open, and each looks like a node that failed: written at
+// once, that had the next page resting our own node and asking the public ones (every reload of the Portfolio, 2027-01-02). Where there is no page to leave it is written at once.
+const KEEP_MS = 3000;
 export function nodeHealth({ now = () => Date.now(), store = null, key = 'tacit-rpc-rest-v1', strict = false, shared = false } = {}) {
   const scope = shared ? (typeof shared === 'object' || typeof shared === 'function' ? shared : PAGE) : null;
   const records = scope ? SHARED.get(scope) || SHARED.set(scope, new Map()).get(scope) : null;
   if (records?.has(key)) return records.get(key);
   const REST = { limited: 15e3, slow: 20e3, down: 30e3, quota: 60e3 }, LONGEST = 120e3, QUOTA_LONGEST = 300e3, TOLD_LONGEST = 3600e3, until = new Map(), strikes = new Map(), quota = new Set(), told = new Set();
   try { for (const [k, t] of Object.entries(JSON.parse(store?.getItem(key) || 'null') || {})) { const q = k.startsWith('q!'), tq = k.startsWith('t!'), id = q || tq ? k.slice(2) : k; if (t > now()) { until.set(id, Math.min(t, now() + (tq ? TOLD_LONGEST : q ? QUOTA_LONGEST : LONGEST))); if (q || tq) quota.add(id); if (tq) told.add(id); } } } catch { }
-  const save = () => { try { store?.setItem(key, JSON.stringify(Object.fromEntries([...until].filter(([, t]) => t > now()).map(([id, t]) => [told.has(id) ? 't!' + id : quota.has(id) ? 'q!' + id : id, t])))); } catch { } };
+  const write = () => { try { store?.setItem(key, JSON.stringify(Object.fromEntries([...until].filter(([, t]) => t > now()).map(([id, t]) => [told.has(id) ? 't!' + id : quota.has(id) ? 'q!' + id : id, t])))); } catch { } };
+  let later = 0;
+  const save = () => { if (typeof document === 'undefined') return write(); clearTimeout(later); later = setTimeout(write, KEEP_MS); };
   const health = {
     strict,
     order(hosts) { const t = now(), tired = (h) => (until.get(idOf(h)) || 0) > t; return [...hosts.filter((h) => !tired(h)), ...hosts.filter(tired)]; },
